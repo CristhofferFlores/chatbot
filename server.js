@@ -6,6 +6,52 @@ const fs = require('fs');
 const app = express();
 app.use(express.json());
 
+// Sistema de persistencia de usuarios
+const USER_STATES_FILE = 'user_states.json';
+
+// Función para guardar estados de usuarios
+function guardarEstadosUsuarios() {
+    try {
+        const data = JSON.stringify(userStates, null, 2);
+        fs.writeFileSync(USER_STATES_FILE, data);
+        console.log('📁 Estados de usuarios guardados');
+    } catch (error) {
+        console.log('❌ Error guardando estados:', error.message);
+    }
+}
+
+// Función para cargar estados de usuarios
+function cargarEstadosUsuarios() {
+    try {
+        if (fs.existsSync(USER_STATES_FILE)) {
+            const data = fs.readFileSync(USER_STATES_FILE, 'utf8');
+            const loadedStates = JSON.parse(data);
+            
+            // Restaurar estados
+            Object.keys(loadedStates).forEach(userId => {
+                userStates[userId] = loadedStates[userId];
+            });
+            
+            console.log(`📁 Estados cargados: ${Object.keys(userStates).length} usuarios`);
+        }
+    } catch (error) {
+        console.log('❌ Error cargando estados:', error.message);
+    }
+}
+
+// Guardar estados cada 5 minutos
+setInterval(guardarEstadosUsuarios, 5 * 60 * 1000);
+
+// Guardar al cerrar el servidor
+process.on('SIGINT', () => {
+    console.log('\n🔄 Guardando estados antes de cerrar...');
+    guardarEstadosUsuarios();
+    process.exit(0);
+});
+
+// Cargar estados al iniciar
+cargarEstadosUsuarios();
+
 // Sistema de folios
 let folioCounter = 1;
 const FOLIO_PREFIX = 'GT-RH-';
@@ -451,11 +497,41 @@ client.on('ready', () => {
 });
 
 client.on('message', async (message) => {
+    // 🚫 FILTRO CRÍTICO: No responder a estados de WhatsApp
+    if (message.isStatus) {
+        console.log(`🚫 Ignorando estado de WhatsApp de ${message.from}: "${message.body}"`);
+        return;
+    }
+    
+    // 🚫 FILTRO: No responder a mensajes vacíos o solo emojis
+    if (!message.body || message.body.trim().length === 0) {
+        console.log(`🚫 Ignorando mensaje vacío de ${message.from}`);
+        return;
+    }
+    
+    // 🚫 FILTRO: No responder a mensajes de grupo sin mención directa
+    if (message.from.includes('@g.us') && !message.mentionedIds && !message.body.toLowerCase().includes('@botgrupotrebol')) {
+        console.log(`🚫 Ignorando mensaje de grupo sin mención: "${message.body}"`);
+        return;
+    }
+    
+    // 🚫 FILTRO: No responder a mensajes de broadcast
+    if (message.from.includes('@broadcast')) {
+        console.log(`🚫 Ignorando mensaje de broadcast de ${message.from}`);
+        return;
+    }
+    
+    // 🚫 FILTRO: No responder si es el propio bot
+    if (message.fromMe) {
+        console.log(`🚫 Ignorando mensaje propio del bot`);
+        return;
+    }
+    
     const msg = message.body.toLowerCase().trim();
     const userId = message.from;
     const chat = await message.getChat();
     
-    console.log(`Mensaje recibido de ${userId}: ${msg}`);
+    console.log(`✅ Mensaje válido de ${userId}: ${msg}`);
     
     // Actualizar estadísticas
     updateStats('message_processed', userId);
@@ -590,10 +666,17 @@ Recuerda entrar con tu DNI, tanto como usuario y contraseña.
                 msg === 'buenas tardes' || msg === 'buena tardes' || msg === 'buenas tardes' ||
                 msg === 'buenas noches' || msg === 'buena noches' || msg === 'buenas noches' ||
                 msg === 'buenas' || msg === 'saludos' || msg === 'hey' || msg === 'que tal') {
-                respuesta = `🤖 Hola, soy Trebolito el asistente virtual de Grupo Trebol.
+                
+                // 🔄 Si ya tiene nombre, ir directamente al menú
+                if (userStates[userId].name) {
+                    userStates[userId].menu = 'main';
+                    respuesta = crearMenuPrincipal(userStates[userId].name);
+                } else {
+                    respuesta = `🤖 Hola, soy Trebolito el asistente virtual de Grupo Trebol.
 Gracias por comunicarte con nosotros.
 
 Para poder ayudarte por favor indicame tu nombre completo`;
+                }
             }
             else if (msg.length > 2 && !msg.includes('menu') && !msg.includes('ayuda') && !msg.includes('opción') && !msg.includes('opcion')) {
                 // Capturar nombre del usuario
@@ -613,6 +696,7 @@ Para poder ayudarte mejor, por favor selecciona una opción:
 4️⃣ 🧾 Liquidaciones
 5️⃣ 💼 Trabaja con nosotros
 6️⃣ 💬 Otra consulta
+7️⃣ 🚪 Terminar conversación
 
 Escribe el número correspondiente.`;
             }
